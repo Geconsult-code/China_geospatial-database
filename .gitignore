@@ -1,0 +1,17 @@
+﻿# Ambientes e credenciais
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Arquivos geoespaciais pesados e temporários
+data/
+*.gpkg
+*.tif
+*.tiff
+*.shp
+*.shx
+*.dbf
+*.prj
+*.zip
