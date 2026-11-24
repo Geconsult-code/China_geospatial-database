@@ -1,11 +1,18 @@
+import os
 import zipfile
 from pathlib import Path
+import ee
+import geemap
 import geopandas as gpd
 import requests
+from dotenv import load_dotenv
 from tqdm import tqdm
 
+load_dotenv()
+PROJECT_ID = os.getenv("GCP_PROJECT_ID", "mbmeira71")
 RAW_DIR = Path("data/raw/vectors")
 RAW_DIR.mkdir(parents=True, exist_ok=True)
+
 
 def download_file(url: str, dest_path: Path):
     if dest_path.exists():
@@ -14,9 +21,12 @@ def download_file(url: str, dest_path: Path):
     resp = requests.get(url, stream=True, timeout=120)
     resp.raise_for_status()
     total = int(resp.headers.get("content-length", 0))
-    with open(dest_path, "wb") as f, tqdm(desc=dest_path.name, total=total, unit="iB", unit_scale=True) as bar:
+    with open(dest_path, "wb") as f, tqdm(
+        desc=dest_path.name, total=total, unit="iB", unit_scale=True
+    ) as bar:
         for chunk in resp.iter_content(chunk_size=8192):
             bar.update(f.write(chunk))
+
 
 def fetch_admin_boundaries():
     for level in ["ADM1", "ADM2"]:
@@ -26,30 +36,30 @@ def fetch_admin_boundaries():
         print(f"Baixando limites {level} da China...")
         download_file(meta["gjDownloadURL"], dest)
 
+
 def fetch_resolve_ecoregions():
     dest = RAW_DIR / "china_ecoregions_resolve2017.gpkg"
     if dest.exists():
         print(f"[OK] Ecorregioes ja baixadas: {dest.name}")
         return
-    print("Consultando ArcGIS REST Geoservice (RESOLVE Ecoregions 2017)...")
-    rest_url = "https://services.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/Resolve_Ecoregions_2017/FeatureServer/0/query"
-    params = {
-        "where": "1=1",
-        "geometry": "73.0,18.0,136.0,54.0",
-        "geometryType": "esriGeometryEnvelope",
-        "inSR": "4326",
-        "spatialRel": "esriSpatialRelIntersects",
-        "outFields": "ECO_ID,ECO_NAME,BIOME_NUM,BIOME_NAME,REALM,NNH_NAME",
-        "outSR": "4326",
-        "f": "geojson",
-    }
-    resp = requests.get(rest_url, params=params, timeout=180)
-    resp.raise_for_status()
-    gdf_eco = gpd.read_file(resp.text)
+
+    print("Extraindo RESOLVE Ecoregions 2017 via Google Earth Engine...")
+    ee.Initialize(project=PROJECT_ID)
+
+    china_bounds = ee.Geometry.BBox(73.0, 18.0, 136.0, 54.0)
+    eco_fc = ee.FeatureCollection("RESOLVE/ECOREGIONS/2017").filterBounds(china_bounds)
+
+    temp_geojson = RAW_DIR / "_tmp_eco.geojson"
+    geemap.ee_to_geojson(eco_fc, filename=str(temp_geojson))
+
+    gdf_eco = gpd.read_file(temp_geojson)
     china_adm1 = gpd.read_file(RAW_DIR / "china_adm1.geojson")
     gdf_eco_clipped = gpd.clip(gdf_eco, china_adm1)
     gdf_eco_clipped.to_file(dest, driver="GPKG")
+
+    temp_geojson.unlink(missing_ok=True)
     print(f"[OK] Salvo: {dest} ({len(gdf_eco_clipped)} poligonos)")
+
 
 def fetch_wdpa_protected_areas():
     wdpa_url = "https://d1gam3xoknrgr2.cloudfront.net/current/WDPA_WDOECM_CHN_shp.zip"
@@ -63,7 +73,11 @@ def fetch_wdpa_protected_areas():
                 zf.extractall(extract_dir)
             print(f"[OK] WDPA extraido em {extract_dir}")
         except Exception as e:
-            print(f"[AVISO] Falha no download direto ({e}). Baixe manualmente em protectedplanet.net e extraia em data/raw/vectors/wdpa_chn/")
+            print(
+                f"[AVISO] Falha no download direto ({e}). "
+                "Baixe manualmente em protectedplanet.net e extraia em data/raw/vectors/wdpa_chn/"
+            )
+
 
 if __name__ == "__main__":
     fetch_admin_boundaries()
