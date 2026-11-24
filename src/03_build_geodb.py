@@ -1,12 +1,20 @@
 from pathlib import Path
 import geopandas as gpd
-from osgeo import gdal
+import numpy as np
+import rasterio
+from rasterio.warp import Resampling, calculate_default_transform, reproject
 
-gdal.UseExceptions()
 RAW_VEC = Path("data/raw/vectors")
 RAW_RAS = Path("data/raw/rasters")
+PROC_RAS = Path("data/processed_rasters")
+PROC_RAS.mkdir(parents=True, exist_ok=True)
 GEODB_PATH = Path("data/china_spatiotemporal.gpkg")
-CHINA_ALBERS_PROJ4 = "+proj=aea +lat_1=25 +lat_2=47 +lat_0=0 +lon_0=105 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs"
+
+CHINA_ALBERS_PROJ4 = (
+    "+proj=aea +lat_1=25 +lat_2=47 +lat_0=0 +lon_0=105 "
+    "+x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs"
+)
+
 
 def ingest_vectors_to_geodb():
     camadas_vetoriais = {
@@ -14,14 +22,18 @@ def ingest_vectors_to_geodb():
         "adm2_prefeituras": RAW_VEC / "china_adm2.geojson",
         "ecorregioes_resolve": RAW_VEC / "china_ecoregions_resolve2017.gpkg",
     }
-    wdpa_shps = list((RAW_VEC / "wdpa_chn").glob("*polygons*.shp"))
-    if wdpa_shps:
-        camadas_vetoriais["areas_protegidas_wdpa"] = wdpa_shps[0]
+
+    wdpa_files = list(RAW_VEC.glob("*wdpa*.gpkg")) + list(
+        (RAW_VEC / "wdpa_chn").glob("*polygons*.shp")
+    )
+    if wdpa_files:
+        camadas_vetoriais["areas_protegidas_wdpa"] = wdpa_files[0]
 
     for layer_name, file_path in camadas_vetoriais.items():
         if not file_path.exists():
             print(f"[PULADO] Arquivo nao encontrado: {file_path}")
             continue
+
         print(f"Processando vetor -> {layer_name}...")
         gdf = gpd.read_file(file_path)
         gdf["geometry"] = gdf["geometry"].make_valid()
@@ -30,26 +42,50 @@ def ingest_vectors_to_geodb():
         gdf_proj.to_file(GEODB_PATH, layer=layer_name, driver="GPKG")
         print(f"  [OK] Camada '{layer_name}' adicionada ({len(gdf_proj)} feicoes)")
 
-def ingest_rasters_to_geodb():
+
+def reproject_rasters_albers():
     rasters = list(RAW_RAS.glob("*.tif"))
     if not rasters:
         print("[AVISO] Nenhum arquivo .tif encontrado em data/raw/rasters/.")
         return
+
     for tif_path in rasters:
-        layer_name = tif_path.stem.lower()
-        temp_reproj = RAW_RAS / f"_tmp_{layer_name}_albers.tif"
-        print(f"Reprojetando raster -> {layer_name}...")
-        gdal.Warp(str(temp_reproj), str(tif_path), dstSRS=CHINA_ALBERS_PROJ4, resampleAlg="near", creationOptions=["COMPRESS=LZW", "TILED=YES"])
-        print(f"Gravando raster '{layer_name}' no Geodatabase...")
-        gdal.Translate(str(GEODB_PATH), str(temp_reproj), format="GPKG", creationOptions=[f"RASTER_TABLE={layer_name}", "APPEND_SUBDATASET=YES", "TILE_FORMAT=PNG"])
-        ds = gdal.Open(f"GPKG:{GEODB_PATH}:{layer_name}", gdal.GA_Update)
-        ds.BuildOverviews("NEAREST", [2, 4, 8, 16, 32])
-        ds = None
-        temp_reproj.unlink(missing_ok=True)
-        print(f"  [OK] Raster '{layer_name}' integrado ao GeoPackage.")
+        out_path = PROC_RAS / f"{tif_path.stem.lower()}_albers.tif"
+        print(f"Reprojetando raster -> {out_path.name}...")
+
+        with rasterio.open(tif_path) as src:
+            transform, width, height = calculate_default_transform(
+                src.crs, CHINA_ALBERS_PROJ4, src.width, src.height, *src.bounds
+            )
+            kwargs = src.meta.copy()
+            kwargs.update(
+                {
+                    "crs": CHINA_ALBERS_PROJ4,
+                    "transform": transform,
+                    "width": width,
+                    "height": height,
+                    "compress": "lzw",
+                    "tiled": True,
+                }
+            )
+
+            with rasterio.open(out_path, "w", **kwargs) as dst:
+                for i in range(1, src.count + 1):
+                    reproject(
+                        source=rasterio.band(src, i),
+                        destination=rasterio.band(dst, i),
+                        src_transform=src.transform,
+                        src_crs=src.crs,
+                        dst_transform=transform,
+                        dst_crs=CHINA_ALBERS_PROJ4,
+                        resampling=Resampling.nearest,
+                    )
+
+        print(f"  [OK] Raster salvo em: {out_path}")
+
 
 if __name__ == "__main__":
     print(f"=== Construindo Geodatabase Espaco-Temporal: {GEODB_PATH} ===")
     ingest_vectors_to_geodb()
-    ingest_rasters_to_geodb()
-    print("\nConcluido!")
+    reproject_rasters_albers()
+    print("\nConcluido! Vetores em 'data/china_spatiotemporal.gpkg' e rasters em 'data/processed_rasters/'.")
