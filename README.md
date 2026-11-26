@@ -42,7 +42,7 @@ China_geospatial-database/
 | :--- | :--- | :---: | :--- |
 | modis_lulc_timeseries_500m_*.vrt | MODIS/061/MCD12Q1 | 500 m | Serie temporal de uso do solo IGBP (17 classes) para 2001, 2005, 2010, 2015, 2020 e 2023 |
 | esa_worldcover_30m_*.vrt | ESA/WorldCover/v200 | 30 m *(nativo 10 m)* | Mapa base de cobertura da terra (11 classes) |
-| hansen_gfc_30m_*.vrt | UMD/hansen/global_forest_change_2023_v1_11 | 30 m | Banda 1: 	reecover2000 (%); Banda 2: lossyear (perda florestal anual 2001-2023) |
+| hansen_gfc_30m_*.vrt | UMD/hansen/global_forest_change_2025_v1_13 | 30 m | Banda 1: 	reecover2000 (%); Banda 2: lossyear (perda florestal anual 2001-2025) |
 | openlandmap_soc_250m_*.vrt | OpenLandMap/SOL/SOL_ORGANIC-CARBON_USDA-6A1C_M/v02 | 250 m | Carbono organico do solo (escala x2 g/kg) nas profundidades de 0 cm, 10 cm e 30 cm |
 
 ---
@@ -74,7 +74,8 @@ earthengine authenticate
 `ash
 python src/01_fetch_vectors.py
 python src/fetch_wdpa.py
-python src/02_export_rasters.py
+python src/02_export_rasters.py            # todos os temas
+# python src/02_export_rasters.py --temas hansen   # apenas temas especificos (modis esa hansen soc)
 `
 1. Acompanhe o processamento em https://code.earthengine.google.com/tasks ate que todas as tarefas exibam **Completed**.
 2. Baixe todos os arquivos .tif da pasta **China_Geodatabase_Exports** no Google Drive para **data/raw/rasters/**.

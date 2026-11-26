@@ -103,17 +103,19 @@ MODIS_CLASSES = [
     (17, "17 - Water Bodies", "#1c0dff"),
 ]
 
-# 3. Hansen LossYear (Banda 2: 0 transparente, 1=2001 a 23=2023)
+# 3. Hansen LossYear v1.13 (Banda 2: 0 transparente, 1=2001 a 25=2025)
+HANSEN_ULTIMO_ANO = 25  # lossyear maximo do UMD/hansen/global_forest_change_2025_v1_13
 HANSEN_LOSS_QML = [
     (0, "0 - Sem perda florestal", "#000000", 0),
     (1, "2001", "#ffff00", 255),
-    (6, "2006", "#ffcc00", 255),
-    (12, "2012", "#ff8000", 255),
-    (18, "2018", "#ff3300", 255),
-    (23, "2023", "#cc0000", 255),
+    (7, "2007", "#ffcc00", 255),
+    (13, "2013", "#ff8000", 255),
+    (19, "2019", "#ff3300", 255),
+    (HANSEN_ULTIMO_ANO, str(2000 + HANSEN_ULTIMO_ANO), "#cc0000", 255),
 ]
 HANSEN_LOSS_CLR = [
-    (y, f"Ano {2000+y}", f"#ff{max(0, int(255 - (y * 11))):02x}00") for y in range(1, 24)
+    (y, f"Ano {2000 + y}", f"#ff{int(round(255 * (1 - (y - 1) / (HANSEN_ULTIMO_ANO - 1)))):02x}00")
+    for y in range(1, HANSEN_ULTIMO_ANO + 1)
 ]
 
 # 4. OpenLandMap Carbono Organico do Solo (Banda 1: 0cm, escala x2 g/kg)
@@ -135,7 +137,7 @@ if __name__ == "__main__":
     write_qgis_paletted_qml(FINAL_RAS / "esa_worldcover_30m_yunnan_albers.qml", ESA_CLASSES, band=1)
     write_qgis_paletted_qml(FINAL_RAS / "modis_lulc_timeseries_500m_yunnan_albers.qml", MODIS_CLASSES, band=1)
     write_qgis_pseudocolor_qml(
-        FINAL_RAS / "hansen_gfc_30m_yunnan_albers.qml", HANSEN_LOSS_QML, band=2, vmin=0, vmax=23
+        FINAL_RAS / "hansen_gfc_30m_yunnan_albers.qml", HANSEN_LOSS_QML, band=2, vmin=0, vmax=HANSEN_ULTIMO_ANO
     )
     write_qgis_pseudocolor_qml(
         FINAL_RAS / "openlandmap_soc_250m_yunnan_albers.qml", SOC_QML, band=1, vmin=0, vmax=120
