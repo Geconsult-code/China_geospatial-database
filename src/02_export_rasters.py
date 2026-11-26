@@ -92,12 +92,16 @@ def exportar_rasters_provincia(
 ):
     aoi = obter_aoi(nome_provincia)
     geom = aoi.geometry()
-    region = geom.bounds()
+    # Retangulo envolvente calculado JA em Albers: cobre todo o raster exportado,
+    # inclusive os cantos, que assim tambem recebem NoData.
+    region = geom.bounds(1, ee.Projection(CHINA_ALBERS_WKT))
     sufixo = re.sub(SUFIXOS_ADM, "", nome_provincia).strip().replace(" ", "_")
 
     def preparar(img: ee.Image) -> ee.Image:
-        # Recorta pela provincia e grava fora dela / pixels mascarados como 255
-        return img.clip(geom).unmask(NODATA).toUint8()
+        # Recorta pela provincia e grava fora dela / pixels mascarados como 255.
+        # sameFootprint=False e necessario: com o padrao (True), o unmask nao
+        # preenche fora da area do clip e o GEE grava esses pixels como 0.
+        return img.clip(geom).unmask(NODATA, False).toUint8()
 
     if "modis" in temas:
         exportar_modis(anos_lulc, region, sufixo, preparar)
@@ -142,9 +146,10 @@ def exportar_esa(region, sufixo, preparar):
 
 def exportar_hansen(region, sufixo, preparar):
     # 3. Hansen Global Forest Change v1.13 (30m - 2000 a 2025)
-    hansen = ee.Image(HANSEN_ASSET).select(
-        ["treecover2000", "lossyear"]
-    )
+    # lossyear vem mascarado onde nao houve perda; volta a ser 0 (= sem perda)
+    # antes do recorte, para nao ser confundido com NoData.
+    img = ee.Image(HANSEN_ASSET)
+    hansen = img.select("treecover2000").addBands(img.select("lossyear").unmask(0))
     exportar(preparar(hansen), f"Hansen_GFC_{sufixo}", "hansen_gfc_30m", region, 30)
     print("[GEE Task Iniciada] Hansen v1.13 Treecover2000 & LossYear 2001-2025 (30m)")
 
