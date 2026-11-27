@@ -132,16 +132,30 @@ SOC_QML = [
 SOC_CLR = [(val, lbl, col) for val, lbl, col, _ in SOC_QML]
 
 
+def gerar_qml_para_mosaicos():
+    """Grava um .qml com o mesmo nome de cada mosaico .vrt (uma AOI por arquivo).
+    O QGIS aplica automaticamente o estilo <nome>.qml ao abrir <nome>.vrt."""
+    estilos = {
+        "esa_worldcover_30m": lambda q: write_qgis_paletted_qml(q, ESA_CLASSES, band=1),
+        "modis_lulc_timeseries_500m": lambda q: write_qgis_paletted_qml(q, MODIS_CLASSES, band=1),
+        "hansen_gfc_30m": lambda q: write_qgis_pseudocolor_qml(
+            q, HANSEN_LOSS_QML, band=2, vmin=0, vmax=HANSEN_ULTIMO_ANO
+        ),
+        "openlandmap_soc_250m": lambda q: write_qgis_pseudocolor_qml(q, SOC_QML, band=1, vmin=0, vmax=120),
+    }
+    n = 0
+    for tema, escrever in estilos.items():
+        for vrt in sorted(FINAL_RAS.glob(f"{tema}_*_albers.vrt")):
+            escrever(vrt.with_suffix(".qml"))
+            n += 1
+    if n == 0:
+        print("[AVISO] Nenhum mosaico .vrt encontrado; rode antes o 03b_mosaic_rasters.py.")
+    return n
+
+
 if __name__ == "__main__":
-    # Gera QML (QGIS) com nomes identicos aos mosaicos finais
-    write_qgis_paletted_qml(FINAL_RAS / "esa_worldcover_30m_yunnan_albers.qml", ESA_CLASSES, band=1)
-    write_qgis_paletted_qml(FINAL_RAS / "modis_lulc_timeseries_500m_yunnan_albers.qml", MODIS_CLASSES, band=1)
-    write_qgis_pseudocolor_qml(
-        FINAL_RAS / "hansen_gfc_30m_yunnan_albers.qml", HANSEN_LOSS_QML, band=2, vmin=0, vmax=HANSEN_ULTIMO_ANO
-    )
-    write_qgis_pseudocolor_qml(
-        FINAL_RAS / "openlandmap_soc_250m_yunnan_albers.qml", SOC_QML, band=1, vmin=0, vmax=120
-    )
+    # Gera QML (QGIS) com nomes identicos aos mosaicos finais, para todas as AOIs
+    n_qml = gerar_qml_para_mosaicos()
 
     # Gera CLR (ArcGIS Pro)
     write_arcgis_clr(FINAL_RAS / "esa_worldcover_arcgis.clr", ESA_CLASSES)
@@ -149,4 +163,4 @@ if __name__ == "__main__":
     write_arcgis_clr(FINAL_RAS / "hansen_lossyear_arcgis.clr", HANSEN_LOSS_CLR)
     write_arcgis_clr(FINAL_RAS / "openlandmap_soc_arcgis.clr", SOC_CLR)
 
-    print("[OK] Arquivos de estilo .qml (QGIS) e .clr (ArcGIS Pro) gerados em 'data/final_rasters/'!")
+    print(f"[OK] {n_qml} estilo(s) .qml (QGIS) e 4 paletas .clr (ArcGIS Pro) gerados em 'data/final_rasters/'!")

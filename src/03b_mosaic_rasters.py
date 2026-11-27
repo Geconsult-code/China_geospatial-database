@@ -1,3 +1,5 @@
+import re
+from collections import defaultdict
 from pathlib import Path
 import xml.etree.ElementTree as ET
 import rasterio
@@ -5,6 +7,10 @@ import rasterio
 PROC_RAS = Path("data/processed_rasters")
 FINAL_RAS = Path("data/final_rasters")
 FINAL_RAS.mkdir(parents=True, exist_ok=True)
+
+# Arquivos exportados antes da introducao do identificador de AOI (ex.:
+# "esa_worldcover_30m_albers.tif") pertencem a Yunnan.
+TAG_LEGADO = "yunnan"
 
 TEMAS = [
     "modis_lulc_timeseries_500m",
@@ -14,11 +20,23 @@ TEMAS = [
 ]
 
 
-def criar_vrt_mosaico(prefixo: str):
-    tiles = sorted(PROC_RAS.glob(f"{prefixo}*_albers.tif"))
-    if not tiles:
-        print(f"[PULADO] Nenhum tile encontrado para: {prefixo}")
-        return
+def agrupar_por_aoi(prefixo: str) -> dict[str, list[Path]]:
+    """Agrupa os tiles de um tema pelo identificador da AOI.
+
+    Nomes aceitos: <tema>[_<aoi>][-<linha>-<coluna>]_albers.tif
+    """
+    padrao = re.compile(
+        rf"^{re.escape(prefixo)}(?:_(?P<tag>[a-z0-9_]+?))?(?:-\d+-\d+)?_albers\.tif$"
+    )
+    grupos: dict[str, list[Path]] = defaultdict(list)
+    for t in sorted(PROC_RAS.glob(f"{prefixo}*_albers.tif")):
+        m = padrao.match(t.name.lower())
+        if m:
+            grupos[m.group("tag") or TAG_LEGADO].append(t)
+    return grupos
+
+
+def criar_vrt_mosaico(prefixo: str, tag: str, tiles: list[Path]):
 
     # 1. Calcular o bounding box global e resolucao a partir dos cabecalhos dos tiles
     metas = []
@@ -85,16 +103,10 @@ def criar_vrt_mosaico(prefixo: str):
             ET.SubElement(src_el, "SrcRect", xOff="0", yOff="0", xSize=str(m["width"]), ySize=str(m["height"]))
             ET.SubElement(src_el, "DstRect", xOff=str(dst_x_off), yOff=str(dst_y_off), xSize=str(m["width"]), ySize=str(m["height"]))
 
-    out_vrt = FINAL_RAS / f"{prefixo}_yunnan_albers.vrt"
+    out_vrt = FINAL_RAS / f"{prefixo}_{tag}_albers.vrt"
     tree = ET.ElementTree(vrt_root)
     ET.indent(tree, space="  ")
     tree.write(out_vrt, encoding="utf-8", xml_declaration=True)
-
-    # Copia o estilo .qml correspondente para o mesmo nome do .vrt se existir
-    qml_src = FINAL_RAS / f"{prefixo}_yunnan_albers.qml"
-    qml_dst = FINAL_RAS / f"{prefixo}_yunnan_albers.vrt.qml"
-    if qml_src.exists() and not qml_dst.exists():
-        qml_dst.write_text(qml_src.read_text(encoding="utf-8"), encoding="utf-8")
 
     print(f"[OK] Mosaico Virtual criado ({len(tiles)} tiles): {out_vrt.name}")
 
@@ -102,5 +114,9 @@ def criar_vrt_mosaico(prefixo: str):
 if __name__ == "__main__":
     print("=== Gerando Mosaicos Virtuais (VRT) sem limite de RAM ===")
     for tema in TEMAS:
-        criar_vrt_mosaico(tema)
+        grupos = agrupar_por_aoi(tema)
+        if not grupos:
+            print(f"[PULADO] Nenhum tile encontrado para: {tema}")
+        for tag, tiles in grupos.items():
+            criar_vrt_mosaico(tema, tag, tiles)
     print("\nConcluido! Arraste os arquivos .vrt de 'data/final_rasters/' para o QGIS ou ArcGIS Pro.")

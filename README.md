@@ -89,7 +89,11 @@ python src/01_fetch_vectors.py
 python src/fetch_wdpa.py
 python src/02_export_rasters.py                   # todos os temas
 python src/02_export_rasters.py --temas hansen    # apenas temas especificos (modis esa hansen soc)
+
+# AOI formada por distritos/condados (GAUL 2025 level2) de uma provincia, com identificador proprio:
+python src/02_export_rasters.py --provincia Gansu --distritos Ganzhou Linze Gaotai --tag zhangye_cdm
 ```
+Os arquivos levam o identificador da AOI no nome (ex.: `esa_worldcover_30m_zhangye_cdm.tif`), e o `03b_mosaic_rasters.py` gera um mosaico por AOI (`<tema>_<aoi>_albers.vrt`). Arquivos antigos sem identificador sao tratados como `yunnan`. Varias AOIs podem conviver nas mesmas pastas.
 1. Confira na saida a linha `[AOI]` (deve listar uma unica feicao, ex.: `['Yunnan Province']`).
 2. Acompanhe o processamento em https://code.earthengine.google.com/tasks ate que todas as tarefas exibam **Completed**.
 3. Baixe todos os arquivos `.tif` da pasta **China_Geodatabase_Exports** no Google Drive para `data/raw/rasters/`.
@@ -124,3 +128,8 @@ O `03_build_geodb.py` regrava os rasters ja em China Albers sem reamostragem (ap
 * Hansen atualizado para `global_forest_change_2025_v1_13` (perda ate 2025); estilos ajustados para 2001-2025.
 * ESA WorldCover agregado de 10 m para 30 m pela moda.
 * Opcao `--temas` em `02_export_rasters.py`; overviews e verificacao de conteudo em `03_build_geodb.py`.
+
+### v0.4.0
+* Multiplas AOIs: opcoes `--provincia`, `--distritos` (GAUL 2025 level2) e `--tag` no `02_export_rasters.py`; identificador da AOI nos nomes dos arquivos; um mosaico e um estilo `.qml` por AOI no `03b`/`03c`.
+* `03_build_geodb.py` pula rasters ja processados.
+* Primeira AOI adicional: `zhangye_cdm` (Ganzhou, Linze e Gaotai, Zhangye, Gansu - projetos CDM 5119 e 5106).

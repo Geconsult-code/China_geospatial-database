@@ -40,31 +40,76 @@ TEMAS_DISPONIVEIS = ["modis", "esa", "hansen", "soc"]
 SUFIXOS_ADM = r"\s+(Sheng|Shi|Zizhiqu|Huizu Zizhiqu|Weiwuer Zizhiqu|Zhuangzu Zizhiqu)$"
 
 
-def obter_aoi(nome_provincia: str) -> ee.FeatureCollection:
-    """Retorna a provincia do FAO GAUL 2025 (campos GAUL0_NAME / GAUL1_NAME).
+def _slug(texto: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", texto.lower()).strip("_")
 
-    Aborta se a selecao vier vazia, evitando exportar o globo inteiro mascarado.
+
+def obter_aoi(nome_provincia: str, distritos: list[str] | None = None) -> ee.FeatureCollection:
+    """Retorna a AOI a partir do FAO GAUL 2025.
+
+    - Sem `distritos`: a provincia inteira (level1, campo GAUL1_NAME).
+    - Com `distritos`: a uniao das unidades de 2o nivel (level2, campo GAUL2_NAME)
+      dentro da provincia, por exemplo condados/distritos.
+
+    Aborta se algo nao for encontrado, evitando exportar o globo inteiro mascarado.
     """
-    china = ee.FeatureCollection("FAO/GAUL/2025/level1").filter(
-        ee.Filter.eq("ISO3_CODE", "CHN")
+    nome_base = re.sub(SUFIXOS_ADM, "", nome_provincia).strip()
+
+    if not distritos:
+        china = ee.FeatureCollection("FAO/GAUL/2025/level1").filter(
+            ee.Filter.eq("ISO3_CODE", "CHN")
+        )
+        aoi = china.filter(ee.Filter.eq("GAUL1_NAME", nome_provincia))
+        if aoi.size().getInfo() == 0:
+            aoi = china.filter(ee.Filter.stringContains("GAUL1_NAME", nome_base))
+
+        n = aoi.size().getInfo()
+        if n == 0:
+            nomes = sorted(china.aggregate_array("GAUL1_NAME").getInfo())
+            print(f"[ERRO] Provincia '{nome_provincia}' nao encontrada no GAUL 2025.")
+            print("Nomes disponiveis:", ", ".join(nomes))
+            sys.exit(1)
+
+        nomes = aoi.aggregate_array("GAUL1_NAME").getInfo()
+        print(f"[AOI] {n} feicao(oes) selecionada(s): {nomes}")
+        if n > 1:
+            print("[AVISO] Mais de uma feicao selecionada; ajuste a provincia se necessario.")
+        return aoi
+
+    # Unidades de 2o nivel dentro da provincia
+    nivel2 = (
+        ee.FeatureCollection("FAO/GAUL/2025/level2")
+        .filter(ee.Filter.eq("ISO3_CODE", "CHN"))
+        .filter(ee.Filter.stringContains("GAUL1_NAME", nome_base))
     )
-
-    aoi = china.filter(ee.Filter.eq("GAUL1_NAME", nome_provincia))
-    if aoi.size().getInfo() == 0:
-        nome_base = re.sub(SUFIXOS_ADM, "", nome_provincia).strip()
-        aoi = china.filter(ee.Filter.stringContains("GAUL1_NAME", nome_base))
-
-    n = aoi.size().getInfo()
-    if n == 0:
-        nomes = sorted(china.aggregate_array("GAUL1_NAME").getInfo())
-        print(f"[ERRO] Provincia '{nome_provincia}' nao encontrada no GAUL 2025.")
-        print("Nomes disponiveis:", ", ".join(nomes))
+    if nivel2.size().getInfo() == 0:
+        print(f"[ERRO] Provincia '{nome_provincia}' nao encontrada no GAUL 2025 level2.")
         sys.exit(1)
 
-    nomes = aoi.aggregate_array("GAUL1_NAME").getInfo()
-    print(f"[AOI] {n} feicao(oes) selecionada(s): {nomes}")
-    if n > 1:
-        print("[AVISO] Mais de uma feicao selecionada; ajuste TARGET_PROVINCE se necessario.")
+    selecionadas = []
+    faltando = []
+    for nome in distritos:
+        fc = nivel2.filter(ee.Filter.stringContains("GAUL2_NAME", nome))
+        achados = fc.aggregate_array("GAUL2_NAME").getInfo()
+        if not achados:
+            faltando.append(nome)
+        else:
+            if len(achados) > 1:
+                print(f"[AVISO] '{nome}' corresponde a mais de uma unidade: {achados}")
+            selecionadas.append(fc)
+            print(f"[AOI] '{nome}' -> {achados}")
+
+    if faltando:
+        nomes = sorted(nivel2.aggregate_array("GAUL2_NAME").getInfo())
+        print(f"[ERRO] Nao encontrado(s) em {nome_base} (GAUL 2025 level2): {faltando}")
+        print(f"Unidades de 2o nivel disponiveis em {nome_base}:", ", ".join(nomes))
+        sys.exit(1)
+
+    aoi = selecionadas[0]
+    for fc in selecionadas[1:]:
+        aoi = aoi.merge(fc)
+    area_km2 = aoi.geometry().area(100).divide(1e6).getInfo()
+    print(f"[AOI] {aoi.size().getInfo()} unidade(s) em {nome_base}, area total ~{area_km2:,.0f} km2")
     return aoi
 
 
@@ -89,13 +134,17 @@ def exportar_rasters_provincia(
     nome_provincia: str = PROVINCE,
     anos_lulc: list[int] = [2001, 2005, 2010, 2015, 2020, 2023],
     temas: list[str] = TEMAS_DISPONIVEIS,
+    distritos: list[str] | None = None,
+    tag: str | None = None,
 ):
-    aoi = obter_aoi(nome_provincia)
+    aoi = obter_aoi(nome_provincia, distritos)
     geom = aoi.geometry()
     # Retangulo envolvente calculado JA em Albers: cobre todo o raster exportado,
     # inclusive os cantos, que assim tambem recebem NoData.
     region = geom.bounds(1, ee.Projection(CHINA_ALBERS_WKT))
-    sufixo = re.sub(SUFIXOS_ADM, "", nome_provincia).strip().replace(" ", "_")
+    # Identificador da AOI usado nos nomes dos arquivos (ex.: "yunnan", "zhangye_cdm")
+    sufixo = _slug(tag or re.sub(SUFIXOS_ADM, "", nome_provincia))
+    print(f"[AOI] Identificador dos arquivos: '{sufixo}'")
 
     def preparar(img: ee.Image) -> ee.Image:
         # Recorta pela provincia e grava fora dela / pixels mascarados como 255.
@@ -127,7 +176,7 @@ def exportar_modis(anos_lulc, region, sufixo, preparar):
     exportar(
         preparar(ee.Image.cat(bandas_lulc)),
         f"MODIS_LULC_Stack_{sufixo}",
-        "modis_lulc_timeseries_500m",
+        f"modis_lulc_timeseries_500m_{sufixo}",
         region,
         500,
     )
@@ -140,7 +189,7 @@ def exportar_esa(region, sufixo, preparar):
         ee.ImageCollection("ESA/WorldCover/v200").first().select("Map")
         .reduceResolution(reducer=ee.Reducer.mode(), maxPixels=16)
     )
-    exportar(preparar(worldcover), f"ESA_WorldCover_{sufixo}", "esa_worldcover_30m", region, 30)
+    exportar(preparar(worldcover), f"ESA_WorldCover_{sufixo}", f"esa_worldcover_30m_{sufixo}", region, 30)
     print("[GEE Task Iniciada] ESA WorldCover (30m)")
 
 
@@ -150,7 +199,7 @@ def exportar_hansen(region, sufixo, preparar):
     # antes do recorte, para nao ser confundido com NoData.
     img = ee.Image(HANSEN_ASSET)
     hansen = img.select("treecover2000").addBands(img.select("lossyear").unmask(0))
-    exportar(preparar(hansen), f"Hansen_GFC_{sufixo}", "hansen_gfc_30m", region, 30)
+    exportar(preparar(hansen), f"Hansen_GFC_{sufixo}", f"hansen_gfc_30m_{sufixo}", region, 30)
     print("[GEE Task Iniciada] Hansen v1.13 Treecover2000 & LossYear 2001-2025 (30m)")
 
 
@@ -161,12 +210,30 @@ def exportar_soc(region, sufixo, preparar):
         .select(["b0", "b10", "b30"])
         .rename(["soc_0cm", "soc_10cm", "soc_30cm"])
     )
-    exportar(preparar(soc), f"OpenLandMap_SOC_{sufixo}", "openlandmap_soc_250m", region, 250)
+    exportar(preparar(soc), f"OpenLandMap_SOC_{sufixo}", f"openlandmap_soc_250m_{sufixo}", region, 250)
     print("[GEE Task Iniciada] OpenLandMap Carbono Organico do Solo (250m)")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Exporta rasters da provincia via Google Earth Engine.")
+    parser = argparse.ArgumentParser(
+        description="Exporta rasters de uma provincia (ou de distritos/condados dela) via Google Earth Engine."
+    )
+    parser.add_argument(
+        "--provincia",
+        default=PROVINCE,
+        help="Provincia no GAUL 2025 (padrao: TARGET_PROVINCE do .env). Ex.: Gansu",
+    )
+    parser.add_argument(
+        "--distritos",
+        nargs="+",
+        default=None,
+        help="Unidades de 2o nivel do GAUL 2025 dentro da provincia. Ex.: --distritos Ganzhou Linze Gaotai",
+    )
+    parser.add_argument(
+        "--tag",
+        default=None,
+        help="Identificador da AOI nos nomes dos arquivos (padrao: nome da provincia). Ex.: zhangye_cdm",
+    )
     parser.add_argument(
         "--temas",
         nargs="+",
@@ -175,4 +242,9 @@ if __name__ == "__main__":
         help="Temas a exportar (padrao: todos). Ex.: --temas hansen",
     )
     args = parser.parse_args()
-    exportar_rasters_provincia(temas=args.temas)
+    exportar_rasters_provincia(
+        nome_provincia=args.provincia,
+        temas=args.temas,
+        distritos=args.distritos,
+        tag=args.tag,
+    )

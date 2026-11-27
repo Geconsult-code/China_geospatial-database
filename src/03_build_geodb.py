@@ -164,6 +164,9 @@ def reproject_rasters_albers():
             continue
 
         out_path = PROC_RAS / f"{tif_path.stem.lower()}_albers.tif"
+        if out_path.exists() and out_path.stat().st_mtime >= tif_path.stat().st_mtime:
+            print(f"[PULADO] Ja processado (mais recente que o original): {out_path.name}")
+            continue
         print(f"Processando raster -> {out_path.name} ({RESOLUCAO_TEMA[tema]} m)")
         processar_raster(tif_path, RESOLUCAO_TEMA[tema], out_path)
         if not verificar_conteudo(out_path):
